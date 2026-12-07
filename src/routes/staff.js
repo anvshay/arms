@@ -22,7 +22,9 @@ router.get(
         ORDER BY f.scheduled_departure`,
       [req.session.user.airportId]
     );
-    res.render('staff/dashboard', { flights });
+    // Q19: refund requests waiting for a decision
+    const pending = await db.query(`SELECT COUNT(*)::int AS n FROM refund WHERE status = 'requested'`);
+    res.render('staff/dashboard', { flights, pendingRefunds: pending.rows[0].n });
   })
 );
 
@@ -308,6 +310,78 @@ router.post(
       setFlash(req, 'error', err.message);
     }
     res.redirect(back);
+  })
+);
+
+// Refund queue: pending requests to approve or reject, plus recent decisions
+router.get(
+  '/refunds',
+  wrap(async (req, res) => {
+    // Q20: pending refund requests (v_pending_refunds view) joined to booking for the link to it
+    const { rows: pending } = await db.query(
+      `SELECT pr.*, b.booking_id
+         FROM v_pending_refunds pr
+         JOIN booking b ON b.booking_reference = pr.booking_reference
+        ORDER BY pr.requested_at`
+    );
+
+    // Q21: the 15 most recent decisions (processed by staff, by an admin, or automatic)
+    const { rows: decided } = await db.query(
+      `SELECT r.refund_id, r.refund_type, r.status, r.original_amount, r.cancellation_fee, r.refund_amount,
+              r.rejection_reason, r.processed_at,
+              p.first_name || ' ' || p.last_name AS passenger, f.flight_number,
+              COALESCE(su.first_name || ' ' || su.last_name,
+                       au.first_name || ' ' || au.last_name,
+                       'Automatic') AS decided_by
+         FROM refund r
+         JOIN ticket t    ON t.ticket_id = r.ticket_id
+         JOIN passenger p ON p.passenger_id = t.passenger_id
+         JOIN flight f    ON f.flight_id = t.flight_id
+         LEFT JOIN user_account su ON su.user_id = r.processed_by_staff
+         LEFT JOIN user_account au ON au.user_id = r.processed_by_admin
+        WHERE r.status <> 'requested'
+        ORDER BY r.processed_at DESC NULLS LAST, r.refund_id DESC
+        LIMIT 15`
+    );
+    res.render('staff/refunds', { pending, decided });
+  })
+);
+
+router.post(
+  '/refunds/:id/approve',
+  wrap(async (req, res) => {
+    const id = idParam(req);
+    if (!id) return res.redirect('/staff/refunds');
+    try {
+      // Q22: stored procedure; marks the refund processed by this staff member. Triggers then
+      // set the ticket to 'refunded', free its seat and recalculate the booking totals (BR15)
+      await db.query('CALL sp_process_refund($1, $2, $3, $4)', [id, req.session.user.id, true, null]);
+      setFlash(req, 'success', `Refund ${id} approved and processed.`);
+    } catch (err) {
+      setFlash(req, 'error', err.message);
+    }
+    res.redirect('/staff/refunds');
+  })
+);
+
+router.post(
+  '/refunds/:id/reject',
+  wrap(async (req, res) => {
+    const id = idParam(req);
+    if (!id) return res.redirect('/staff/refunds');
+    const reason = (req.body.reason || '').trim();
+    if (!reason) {
+      setFlash(req, 'error', 'A rejection reason is required.');
+      return res.redirect('/staff/refunds');
+    }
+    try {
+      // Q23: same procedure with approve = false; the CHECK constraint requires a rejection reason (BR15)
+      await db.query('CALL sp_process_refund($1, $2, $3, $4)', [id, req.session.user.id, false, reason]);
+      setFlash(req, 'success', `Refund ${id} rejected.`);
+    } catch (err) {
+      setFlash(req, 'error', err.message);
+    }
+    res.redirect('/staff/refunds');
   })
 );
 

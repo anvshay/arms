@@ -1,0 +1,62 @@
+<%- include('../partials/header', { title: 'Refunds' }) %>
+<h1>Refund requests</h1>
+
+<h2>Waiting for a decision</h2>
+<table>
+  <thead>
+    <tr><th>Requested</th><th>Booking</th><th>Passenger</th><th>Flight</th><th>Type</th><th>Reason</th><th>Fare</th><th>Fee</th><th>Refund</th><th>Decision</th></tr>
+  </thead>
+  <tbody>
+  <% if (pending.length === 0) { %>
+    <tr><td colspan="10" class="muted">No refund requests waiting.</td></tr>
+  <% } %>
+  <% pending.forEach(r => { %>
+    <tr>
+      <td><%= fmt(r.requested_at) %></td>
+      <td><a href="/staff/bookings/<%= r.booking_id %>"><%= r.booking_reference %></a></td>
+      <td><%= r.passenger_name %></td>
+      <td><%= r.flight_number %><br><span class="muted"><%= fmt(r.scheduled_departure) %></span></td>
+      <td><%= r.refund_type %></td>
+      <td><%= r.reason || '-' %></td>
+      <td><%= money(r.original_amount) %></td>
+      <td><%= money(r.cancellation_fee) %></td>
+      <td><strong><%= money(r.refund_amount) %></strong></td>
+      <td>
+        <form method="post" action="/staff/refunds/<%= r.refund_id %>/approve" class="inline">
+          <button type="submit">Approve</button>
+        </form>
+        <form method="post" action="/staff/refunds/<%= r.refund_id %>/reject" style="margin-top:6px">
+          <input name="reason" placeholder="Rejection reason" required>
+          <button type="submit" class="danger">Reject</button>
+        </form>
+      </td>
+    </tr>
+  <% }) %>
+  </tbody>
+</table>
+
+<h2>Recent decisions</h2>
+<table>
+  <thead>
+    <tr><th>Decided</th><th>Passenger</th><th>Flight</th><th>Type</th><th>Status</th><th>Refund</th><th>Fee</th><th>By</th><th>Note</th></tr>
+  </thead>
+  <tbody>
+  <% if (decided.length === 0) { %>
+    <tr><td colspan="9" class="muted">No decisions yet.</td></tr>
+  <% } %>
+  <% decided.forEach(r => { %>
+    <tr>
+      <td><%= fmt(r.processed_at) %></td>
+      <td><%= r.passenger %></td>
+      <td><%= r.flight_number %></td>
+      <td><%= r.refund_type %></td>
+      <td><span class="badge"><%= r.status %></span></td>
+      <td><%= money(r.refund_amount) %></td>
+      <td><%= money(r.cancellation_fee) %></td>
+      <td><%= r.decided_by %></td>
+      <td><%= r.rejection_reason || '' %></td>
+    </tr>
+  <% }) %>
+  </tbody>
+</table>
+<%- include('../partials/footer') %>

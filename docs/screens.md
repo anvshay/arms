@@ -24,12 +24,14 @@ All SQL below is copied from the route files in `src/routes/`.
 ## Staff dashboard (`/staff`)
 
 **Purpose:** show the staff member's airport departures with seats sold.
-**Actions:** view only.
+**Actions:** view departures and open a flight; see how many refund requests are waiting.
 **Navigation:** reached after staff login or from the "Dashboard" link in the navigation bar.
 
 | # | SQL | Purpose |
 |---|-----|---------|
 | Q4 | `SELECT f.flight_id, f.flight_number, f.scheduled_departure, f.status, f.gate, ad.iata_code AS destination, lf.tickets_sold, lf.capacity FROM flight f JOIN airport ad ON ad.airport_id = f.destination_airport_id JOIN v_flight_load_factor lf ON lf.flight_id = f.flight_id WHERE f.origin_airport_id = $1 AND f.scheduled_departure BETWEEN now() - interval '1 day' AND now() + interval '14 days' ORDER BY f.scheduled_departure` | Upcoming departures from this airport. Uses the `v_flight_load_factor` view for seats sold and capacity. |
+
+| Q19 | `SELECT COUNT(*)::int AS n FROM refund WHERE status = 'requested'` | Number of refund requests waiting for a decision. |
 
 **CRUD:** Read.
 
@@ -98,3 +100,20 @@ All SQL below is copied from the route files in `src/routes/`.
 | Q18 | `DELETE FROM baggage WHERE baggage_id = $1 AND status = 'checked_in'` | Remove a mistaken bag, only if it has not yet been loaded. |
 
 **CRUD:** Create (Q16), Read (Q14, Q15), Update (Q17), Delete (Q18).
+
+---
+
+## Refund queue (`/staff/refunds`)
+
+**Purpose:** let staff review customer refund requests and approve or reject them (BR13-BR15). Fees and percentages were already calculated by the database from `refund_policy` when the customer made the request.
+**Actions:** approve a request; reject it with a mandatory reason; view recent decisions (including automatic refunds from cancelled flights, shown as "Automatic").
+**Navigation:** "Refunds" in the navigation bar, or the "review them" link on the dashboard. Booking references link to the booking detail.
+
+| # | SQL | Purpose |
+|---|-----|---------|
+| Q20 | `SELECT pr.*, b.booking_id FROM v_pending_refunds pr JOIN booking b ON b.booking_reference = pr.booking_reference ORDER BY pr.requested_at` | Pending requests via the `v_pending_refunds` view, plus the booking id for the link. |
+| Q21 | `SELECT r.refund_id, r.refund_type, r.status, r.original_amount, r.cancellation_fee, r.refund_amount, r.rejection_reason, r.processed_at, p.first_name \|\| ' ' \|\| p.last_name AS passenger, f.flight_number, COALESCE(su.first_name \|\| ' ' \|\| su.last_name, au.first_name \|\| ' ' \|\| au.last_name, 'Automatic') AS decided_by FROM refund r JOIN ticket t ON t.ticket_id = r.ticket_id JOIN passenger p ON p.passenger_id = t.passenger_id JOIN flight f ON f.flight_id = t.flight_id LEFT JOIN user_account su ON su.user_id = r.processed_by_staff LEFT JOIN user_account au ON au.user_id = r.processed_by_admin WHERE r.status <> 'requested' ORDER BY r.processed_at DESC NULLS LAST, r.refund_id DESC LIMIT 15` | Recent decisions. The two LEFT JOINs show whether staff, an admin or nobody (automatic refund, BR14) processed each one. |
+| Q22 | `CALL sp_process_refund($1, $2, true, NULL)` | Approve. The procedure checks the caller is staff or admin and records them in `processed_by_staff` / `processed_by_admin` (BR15: at most one). Triggers then set the ticket to `refunded`, free the seat and recalculate the booking totals. |
+| Q23 | `CALL sp_process_refund($1, $2, false, $3)` | Reject with a reason. The CHECK constraint `ck_refund_rejection` makes a reason mandatory. |
+
+**CRUD:** Read (Q20, Q21), Update (Q22, Q23).
