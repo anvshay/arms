@@ -80,3 +80,21 @@ All SQL below is copied from the route files in `src/routes/`.
 | Q13 | `UPDATE ticket SET boarding_status = 'boarded' WHERE ticket_id = $1 AND ticket_status = 'active' AND check_in_status = 'checked_in' AND boarding_status = 'not_boarded'` | Mark boarded. The same trigger refuses boarding unless the passenger is checked in. |
 
 **CRUD:** Read (Q10, Q11), Update (Q12, Q13).
+
+---
+
+## Baggage (`/staff/tickets/:id/baggage`)
+
+**Purpose:** tag and weigh a passenger's bags, show excess baggage fees, and track each bag's status (BR16: only staff handle baggage; BR17: excess above the fare class allowance is charged).
+**Actions:** add a bag (tag number, weight, type); change a bag's status (checked_in, loaded, arrived, collected, lost); remove a bag that was tagged by mistake (only while it is still at check-in).
+**Navigation:** the "Baggage" link next to any checked-in ticket on the booking detail or flight passenger list. "Back to booking" returns.
+
+| # | SQL | Purpose |
+|---|-----|---------|
+| Q14 | `SELECT t.ticket_id, t.seat_number, t.ticket_status, t.check_in_status, p.first_name \|\| ' ' \|\| p.last_name AS passenger, f.flight_number, f.scheduled_departure, fc.name AS fare_class, fc.baggage_allowance_kg, b.booking_id, b.booking_reference FROM ticket t JOIN passenger p ON p.passenger_id = t.passenger_id JOIN flight f ON f.flight_id = t.flight_id JOIN fare_class fc ON fc.fare_class_id = t.fare_class_id JOIN booking b ON b.booking_id = t.booking_id WHERE t.ticket_id = $1` | Ticket, passenger, flight and the allowance for the fare class. |
+| Q15 | `SELECT bg.baggage_id, bg.tag_number, bg.weight_kg, bg.baggage_type, bg.status, bg.excess_fee, u.first_name \|\| ' ' \|\| u.last_name AS handled_by FROM baggage bg LEFT JOIN user_account u ON u.user_id = bg.handled_by WHERE bg.ticket_id = $1 ORDER BY bg.baggage_id` | Bags already tagged for the ticket. |
+| Q16 | `CALL sp_add_baggage($1, $2, $3, $4, $5, NULL)` | Stored procedure inserting the bag. Trigger `trg_baggage_validate` (fn_baggage_validate) requires an active, checked-in ticket and a staff handler, and sets `excess_fee` = kg over the allowance x 10 per kg. `tag_number` is UNIQUE; weight is CHECKed to 0-60 kg. |
+| Q17 | `UPDATE baggage SET status = $1, handled_by = $2 WHERE baggage_id = $3` | Update a bag's status; `handled_by` records which staff member did it. The status CHECK limits the allowed values. |
+| Q18 | `DELETE FROM baggage WHERE baggage_id = $1 AND status = 'checked_in'` | Remove a mistaken bag, only if it has not yet been loaded. |
+
+**CRUD:** Create (Q16), Read (Q14, Q15), Update (Q17), Delete (Q18).

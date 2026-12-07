@@ -191,4 +191,124 @@ router.post(
   })
 );
 
+// Baggage for one ticket: list, tag and weigh new bags, update status, remove
+router.get(
+  '/tickets/:id/baggage',
+  wrap(async (req, res) => {
+    const id = idParam(req);
+    if (!id) return res.status(404).render('error', { message: 'Ticket not found.' });
+
+    // Q14: ticket, passenger, flight and the fare class baggage allowance (BR17)
+    const ticketResult = await db.query(
+      `SELECT t.ticket_id, t.seat_number, t.ticket_status, t.check_in_status,
+              p.first_name || ' ' || p.last_name AS passenger,
+              f.flight_number, f.scheduled_departure,
+              fc.name AS fare_class, fc.baggage_allowance_kg,
+              b.booking_id, b.booking_reference
+         FROM ticket t
+         JOIN passenger p   ON p.passenger_id = t.passenger_id
+         JOIN flight f      ON f.flight_id = t.flight_id
+         JOIN fare_class fc ON fc.fare_class_id = t.fare_class_id
+         JOIN booking b     ON b.booking_id = t.booking_id
+        WHERE t.ticket_id = $1`,
+      [id]
+    );
+    const ticket = ticketResult.rows[0];
+    if (!ticket) return res.status(404).render('error', { message: 'Ticket not found.' });
+
+    // Q15: bags already tagged for this ticket and who handled them
+    const { rows: bags } = await db.query(
+      `SELECT bg.baggage_id, bg.tag_number, bg.weight_kg, bg.baggage_type, bg.status, bg.excess_fee,
+              u.first_name || ' ' || u.last_name AS handled_by
+         FROM baggage bg
+         LEFT JOIN user_account u ON u.user_id = bg.handled_by
+        WHERE bg.ticket_id = $1
+        ORDER BY bg.baggage_id`,
+      [id]
+    );
+
+    const checkedWeight = bags
+      .filter((b) => b.baggage_type !== 'cabin')
+      .reduce((sum, b) => sum + Number(b.weight_kg), 0);
+    const totalFee = bags.reduce((sum, b) => sum + Number(b.excess_fee), 0);
+    const suggestedTag = `${req.session.user.airportCode}${String(Date.now()).slice(-6)}`;
+
+    res.render('staff/baggage', {
+      ticket,
+      bags,
+      checkedWeight,
+      totalFee,
+      suggestedTag,
+      back: req.originalUrl,
+    });
+  })
+);
+
+router.post(
+  '/tickets/:id/baggage',
+  wrap(async (req, res) => {
+    const id = idParam(req);
+    const back = safeBack(req.body.back);
+    if (!id) return res.redirect(back);
+    const tag = (req.body.tag || '').trim().toUpperCase();
+    const weight = Number(req.body.weight);
+    const type = req.body.type;
+    if (!tag || !(weight > 0)) {
+      setFlash(req, 'error', 'Enter a tag number and a weight greater than zero.');
+      return res.redirect(back);
+    }
+    try {
+      // Q16: stored procedure; trigger fn_baggage_validate requires a checked-in active ticket,
+      // a staff handler, and calculates excess_fee above the fare class allowance (BR16, BR17)
+      await db.query('CALL sp_add_baggage($1, $2, $3, $4, $5, NULL)', [id, req.session.user.id, tag, weight, type]);
+      setFlash(req, 'success', `Bag ${tag} accepted.`);
+    } catch (err) {
+      setFlash(req, 'error', err.message);
+    }
+    res.redirect(back);
+  })
+);
+
+router.post(
+  '/baggage/:id/status',
+  wrap(async (req, res) => {
+    const id = idParam(req);
+    const back = safeBack(req.body.back);
+    if (!id) return res.redirect(back);
+    try {
+      // Q17: move a bag along its journey (checked_in, loaded, arrived, collected, lost)
+      const result = await db.query(
+        'UPDATE baggage SET status = $1, handled_by = $2 WHERE baggage_id = $3',
+        [req.body.status, req.session.user.id, id]
+      );
+      if (result.rowCount === 1) setFlash(req, 'success', 'Bag status updated.');
+      else setFlash(req, 'error', 'Bag not found.');
+    } catch (err) {
+      setFlash(req, 'error', err.message);
+    }
+    res.redirect(back);
+  })
+);
+
+router.post(
+  '/baggage/:id/delete',
+  wrap(async (req, res) => {
+    const id = idParam(req);
+    const back = safeBack(req.body.back);
+    if (!id) return res.redirect(back);
+    try {
+      // Q18: remove a bag that was tagged by mistake; only bags still at check-in can be removed
+      const result = await db.query(
+        `DELETE FROM baggage WHERE baggage_id = $1 AND status = 'checked_in'`,
+        [id]
+      );
+      if (result.rowCount === 1) setFlash(req, 'success', 'Bag removed.');
+      else setFlash(req, 'error', 'Only bags that are still at check-in can be removed.');
+    } catch (err) {
+      setFlash(req, 'error', err.message);
+    }
+    res.redirect(back);
+  })
+);
+
 module.exports = router;
