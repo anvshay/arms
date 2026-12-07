@@ -1,0 +1,25 @@
+<%- include('../partials/header', { title: 'Staff dashboard' }) %>
+<h1>Staff dashboard</h1>
+<p class="muted">Departures from <%= user.airportCity %> (<%= user.airportCode %>): yesterday to the next 14 days.</p>
+
+<table>
+  <thead>
+    <tr><th>Flight</th><th>Departure</th><th>To</th><th>Gate</th><th>Status</th><th>Seats sold</th></tr>
+  </thead>
+  <tbody>
+  <% if (flights.length === 0) { %>
+    <tr><td colspan="6" class="muted">No departures in this period.</td></tr>
+  <% } %>
+  <% flights.forEach(f => { %>
+    <tr>
+      <td><%= f.flight_number %></td>
+      <td><%= fmt(f.scheduled_departure) %></td>
+      <td><%= f.destination %></td>
+      <td><%= f.gate || '-' %></td>
+      <td><span class="badge"><%= f.status %></span></td>
+      <td><%= f.tickets_sold %> / <%= f.capacity %></td>
+    </tr>
+  <% }) %>
+  </tbody>
+</table>
+<%- include('../partials/footer') %>

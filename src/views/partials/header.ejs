@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title><%= locals.title ? locals.title + ' - ARMS' : 'ARMS' %></title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<% if (locals.user) { %>
+<nav>
+  <a class="brand" href="/">ARMS</a>
+  <% if (user.role === 'staff') { %>
+    <a href="/staff">Dashboard</a>
+  <% } %>
+  <span class="spacer"></span>
+  <span><%= user.name %> (<%= user.role %><%= user.airportCode ? ', ' + user.airportCode : '' %>)</span>
+  <form method="post" action="/logout"><button class="secondary">Log out</button></form>
+</nav>
+<% } %>
+<main>
+<% if (locals.flash) { %>
+  <div class="flash <%= flash.type %>"><%= flash.msg %></div>
+<% } %>

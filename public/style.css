@@ -1,0 +1,77 @@
+/* Deliberately plain: white, grey and one blue. Restyle later. */
+:root {
+  --accent: #1f4e79;
+  --border: #ccc;
+  --muted: #666;
+  --light: #f4f4f4;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 15px;
+  color: #222;
+  background: #fff;
+  margin: 0;
+}
+
+nav {
+  background: var(--accent);
+  color: #fff;
+  padding: 10px 20px;
+  display: flex;
+  gap: 18px;
+  align-items: center;
+}
+nav a { color: #fff; text-decoration: none; }
+nav a:hover { text-decoration: underline; }
+nav .brand { font-weight: bold; font-size: 17px; }
+nav .spacer { flex: 1; }
+nav form { margin: 0; }
+
+main { max-width: 1100px; margin: 20px auto; padding: 0 20px; }
+h1 { font-size: 22px; margin: 0 0 14px; }
+h2 { font-size: 17px; margin: 24px 0 6px; }
+a { color: var(--accent); }
+.muted { color: var(--muted); }
+
+table { border-collapse: collapse; width: 100%; margin: 8px 0 16px; }
+th, td { border: 1px solid var(--border); padding: 6px 8px; text-align: left; font-size: 14px; vertical-align: top; }
+th { background: var(--light); }
+
+button, .btn {
+  background: var(--accent);
+  color: #fff;
+  border: 1px solid var(--accent);
+  padding: 6px 12px;
+  border-radius: 3px;
+  font-size: 14px;
+  cursor: pointer;
+  text-decoration: none;
+  display: inline-block;
+}
+button.secondary, .btn.secondary { background: #fff; color: var(--accent); }
+button.danger { background: #fff; color: #a33; border-color: #a33; }
+nav button { background: transparent; border-color: #fff; }
+
+input, select, textarea {
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  font-size: 14px;
+}
+label { display: block; margin: 10px 0 4px; font-weight: bold; }
+form.inline { display: inline; }
+form.inline input { width: 80px; }
+
+.card { border: 1px solid var(--border); border-radius: 4px; padding: 14px 16px; margin: 10px 0 16px; background: var(--light); }
+.card p { margin: 4px 0; }
+.login-box { max-width: 340px; margin: 60px auto; }
+.login-box input { width: 100%; }
+
+.flash { padding: 10px 12px; margin: 0 0 14px; border: 1px solid; border-radius: 3px; }
+.flash.error { background: #fdecea; border-color: #e0a09a; color: #8a1f17; }
+.flash.success { background: #eaf5ea; border-color: #9fcf9f; color: #1d5c1d; }
+
+.badge { display: inline-block; padding: 1px 8px; border: 1px solid var(--border); border-radius: 10px; font-size: 12px; background: #fff; }

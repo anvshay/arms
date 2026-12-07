@@ -1,0 +1,12 @@
+<%- include('partials/header', { title: 'Log in' }) %>
+<div class="login-box">
+  <h1>ARMS Log in</h1>
+  <form method="post" action="/login">
+    <label for="username">Username</label>
+    <input id="username" name="username" required autofocus>
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" required>
+    <p><button type="submit">Log in</button></p>
+  </form>
+</div>
+<%- include('partials/footer') %>
