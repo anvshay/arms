@@ -1,0 +1,60 @@
+<%- include('../partials/header', { title: 'Booking ' + booking.booking_reference }) %>
+<p><a href="/staff/bookings">&larr; Back to bookings</a></p>
+<h1>Booking <%= booking.booking_reference %></h1>
+
+<div class="card">
+  <p><strong>Customer:</strong> <%= booking.customer %> (<%= booking.contact_email %>, <%= booking.contact_phone || 'no phone' %>)</p>
+  <p><strong>Booked on:</strong> <%= fmt(booking.booking_date) %></p>
+  <p><strong>Status:</strong> <span class="badge"><%= booking.status %></span></p>
+  <p>
+    <strong>Total:</strong> <%= booking.currency_code %> <%= money(booking.total_amount) %> |
+    <strong>Paid:</strong> <%= money(booking.amount_paid) %> |
+    <strong>Outstanding:</strong> <%= money(booking.outstanding_amount) %>
+  </p>
+</div>
+
+<h2>Tickets</h2>
+<table>
+  <thead>
+    <tr><th>Passenger</th><th>Flight</th><th>Route</th><th>Departure</th><th>Class</th><th>Seat</th><th>Fare</th><th>Ticket</th><th>Check-in</th><th>Boarding</th></tr>
+  </thead>
+  <tbody>
+  <% tickets.forEach(t => { %>
+    <tr>
+      <td><%= t.passenger %><br><span class="muted"><%= t.passport_number %></span></td>
+      <td><%= t.flight_number %></td>
+      <td><%= t.origin %> &rarr; <%= t.destination %></td>
+      <td><%= fmt(t.scheduled_departure) %></td>
+      <td><%= t.fare_class %></td>
+      <td><%= t.seat_number || '-' %></td>
+      <td><%= money(t.fare_amount) %></td>
+      <td><span class="badge"><%= t.ticket_status %></span></td>
+      <td><span class="badge"><%= t.check_in_status %></span></td>
+      <td><span class="badge"><%= t.boarding_status %></span></td>
+    </tr>
+  <% }) %>
+  </tbody>
+</table>
+
+<h2>Payments</h2>
+<table>
+  <thead>
+    <tr><th>#</th><th>Date</th><th>Method</th><th>Reference</th><th>Amount</th><th>Status</th></tr>
+  </thead>
+  <tbody>
+  <% if (payments.length === 0) { %>
+    <tr><td colspan="6" class="muted">No payments yet.</td></tr>
+  <% } %>
+  <% payments.forEach(p => { %>
+    <tr>
+      <td><%= p.installment_number %></td>
+      <td><%= fmt(p.payment_date) %></td>
+      <td><%= p.payment_method %></td>
+      <td><%= p.transaction_reference || '-' %></td>
+      <td><%= p.currency_code %> <%= money(p.amount) %></td>
+      <td><span class="badge"><%= p.payment_status %></span></td>
+    </tr>
+  <% }) %>
+  </tbody>
+</table>
+<%- include('../partials/footer') %>

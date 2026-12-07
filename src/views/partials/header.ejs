@@ -12,6 +12,7 @@
   <a class="brand" href="/">ARMS</a>
   <% if (user.role === 'staff') { %>
     <a href="/staff">Dashboard</a>
+    <a href="/staff/bookings">Bookings</a>
   <% } %>
   <span class="spacer"></span>
   <span><%= user.name %> (<%= user.role %><%= user.airportCode ? ', ' + user.airportCode : '' %>)</span>
