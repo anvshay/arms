@@ -1,0 +1,15 @@
+<%# Expects: t (ticket row) and back (page to return to) %>
+<% if (t.ticket_status === 'active' && t.check_in_status === 'not_checked_in') { %>
+  <form method="post" action="/staff/tickets/<%= t.ticket_id %>/checkin" class="inline">
+    <input type="hidden" name="back" value="<%= back %>">
+    <input name="seat" placeholder="Seat" pattern="[0-9]{1,2}[A-Fa-f]" title="Row number and letter A-F, e.g. 12A" required>
+    <button type="submit">Check in</button>
+  </form>
+<% } else if (t.ticket_status === 'active' && t.check_in_status === 'checked_in' && t.boarding_status === 'not_boarded') { %>
+  <form method="post" action="/staff/tickets/<%= t.ticket_id %>/board" class="inline">
+    <input type="hidden" name="back" value="<%= back %>">
+    <button type="submit" class="secondary">Mark boarded</button>
+  </form>
+<% } else { %>
+  <span class="muted">-</span>
+<% } %>

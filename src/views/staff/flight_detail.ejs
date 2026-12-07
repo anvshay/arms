@@ -1,0 +1,34 @@
+<%- include('../partials/header', { title: 'Flight ' + flight.flight_number }) %>
+<p><a href="/staff">&larr; Back to dashboard</a></p>
+<h1>Flight <%= flight.flight_number %>: <%= flight.origin %> &rarr; <%= flight.destination %></h1>
+
+<div class="card">
+  <p><strong>Departs:</strong> <%= fmt(flight.scheduled_departure) %> | <strong>Arrives:</strong> <%= fmt(flight.scheduled_arrival) %></p>
+  <p><strong>Gate:</strong> <%= flight.gate || '-' %> | <strong>Terminal:</strong> <%= flight.terminal || '-' %> |
+     <strong>Status:</strong> <span class="badge"><%= flight.status %></span> |
+     <strong>Seats sold:</strong> <%= flight.tickets_sold %> / <%= flight.capacity %></p>
+</div>
+
+<h2>Passengers</h2>
+<table>
+  <thead>
+    <tr><th>Passenger</th><th>Booking</th><th>Class</th><th>Seat</th><th>Check-in</th><th>Boarding</th><th>Action</th></tr>
+  </thead>
+  <tbody>
+  <% if (tickets.length === 0) { %>
+    <tr><td colspan="7" class="muted">No passengers booked on this flight.</td></tr>
+  <% } %>
+  <% tickets.forEach(t => { %>
+    <tr>
+      <td><%= t.passenger %></td>
+      <td><a href="/staff/bookings/<%= t.booking_id %>"><%= t.booking_reference %></a></td>
+      <td><%= t.fare_class %></td>
+      <td><%= t.seat_number || '-' %></td>
+      <td><span class="badge"><%= t.check_in_status %></span></td>
+      <td><span class="badge"><%= t.boarding_status %></span></td>
+      <td><%- include('../partials/ticket_actions', { t: t, back: back }) %></td>
+    </tr>
+  <% }) %>
+  </tbody>
+</table>
+<%- include('../partials/footer') %>

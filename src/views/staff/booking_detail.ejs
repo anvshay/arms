@@ -16,7 +16,7 @@
 <h2>Tickets</h2>
 <table>
   <thead>
-    <tr><th>Passenger</th><th>Flight</th><th>Route</th><th>Departure</th><th>Class</th><th>Seat</th><th>Fare</th><th>Ticket</th><th>Check-in</th><th>Boarding</th></tr>
+    <tr><th>Passenger</th><th>Flight</th><th>Route</th><th>Departure</th><th>Class</th><th>Seat</th><th>Fare</th><th>Ticket</th><th>Check-in</th><th>Boarding</th><th>Action</th></tr>
   </thead>
   <tbody>
   <% tickets.forEach(t => { %>
@@ -31,6 +31,7 @@
       <td><span class="badge"><%= t.ticket_status %></span></td>
       <td><span class="badge"><%= t.check_in_status %></span></td>
       <td><span class="badge"><%= t.boarding_status %></span></td>
+      <td><%- include('../partials/ticket_actions', { t: t, back: back }) %></td>
     </tr>
   <% }) %>
   </tbody>

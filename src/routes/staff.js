@@ -1,6 +1,6 @@
 const express = require('express');
 const db = require('../db');
-const { wrap, idParam } = require('../util');
+const { wrap, idParam, safeBack, setFlash } = require('../util');
 const { requireRole } = require('../middleware/auth');
 
 const router = express.Router();
@@ -101,6 +101,93 @@ router.get(
     );
 
     res.render('staff/booking_detail', { booking, tickets, payments, back: req.originalUrl });
+  })
+);
+
+// Flight passenger list: who is booked, seated, checked in and boarded
+router.get(
+  '/flights/:id',
+  wrap(async (req, res) => {
+    const id = idParam(req);
+    if (!id) return res.status(404).render('error', { message: 'Flight not found.' });
+
+    // Q10: flight header with route and seats sold
+    const flightResult = await db.query(
+      `SELECT f.flight_id, f.flight_number, f.status, f.gate, f.terminal,
+              f.scheduled_departure, f.scheduled_arrival,
+              ao.iata_code AS origin, ad.iata_code AS destination,
+              lf.tickets_sold, lf.capacity
+         FROM flight f
+         JOIN airport ao ON ao.airport_id = f.origin_airport_id
+         JOIN airport ad ON ad.airport_id = f.destination_airport_id
+         JOIN v_flight_load_factor lf ON lf.flight_id = f.flight_id
+        WHERE f.flight_id = $1`,
+      [id]
+    );
+    const flight = flightResult.rows[0];
+    if (!flight) return res.status(404).render('error', { message: 'Flight not found.' });
+
+    // Q11: passengers holding an active or used ticket on this flight
+    const { rows: tickets } = await db.query(
+      `SELECT t.ticket_id, t.seat_number, t.ticket_status, t.check_in_status, t.boarding_status,
+              p.first_name || ' ' || p.last_name AS passenger,
+              fc.name AS fare_class, b.booking_id, b.booking_reference
+         FROM ticket t
+         JOIN passenger p   ON p.passenger_id = t.passenger_id
+         JOIN fare_class fc ON fc.fare_class_id = t.fare_class_id
+         JOIN booking b     ON b.booking_id = t.booking_id
+        WHERE t.flight_id = $1 AND t.ticket_status IN ('active', 'used')
+        ORDER BY t.seat_number NULLS LAST, p.last_name, p.first_name`,
+      [id]
+    );
+    res.render('staff/flight_detail', { flight, tickets, back: req.originalUrl });
+  })
+);
+
+// Check in a passenger and assign a seat (BR16)
+router.post(
+  '/tickets/:id/checkin',
+  wrap(async (req, res) => {
+    const id = idParam(req);
+    const back = safeBack(req.body.back);
+    if (!id) return res.redirect(back);
+    const seat = (req.body.seat || '').trim().toUpperCase() || null;
+    try {
+      // Q12: stored procedure; triggers check the ticket is active, the booking is fully paid,
+      // the flight is open for check-in, and the seat is free (UNIQUE flight_id + seat_number)
+      await db.query('CALL sp_check_in($1, $2, $3)', [id, req.session.user.id, seat]);
+      setFlash(req, 'success', `Passenger checked in${seat ? ' in seat ' + seat : ''}.`);
+    } catch (err) {
+      setFlash(req, 'error', err.message);
+    }
+    res.redirect(back);
+  })
+);
+
+// Mark a checked-in passenger as boarded
+router.post(
+  '/tickets/:id/board',
+  wrap(async (req, res) => {
+    const id = idParam(req);
+    const back = safeBack(req.body.back);
+    if (!id) return res.redirect(back);
+    try {
+      // Q13: only an active, checked-in ticket that has not boarded yet
+      const result = await db.query(
+        `UPDATE ticket
+            SET boarding_status = 'boarded'
+          WHERE ticket_id = $1
+            AND ticket_status = 'active'
+            AND check_in_status = 'checked_in'
+            AND boarding_status = 'not_boarded'`,
+        [id]
+      );
+      if (result.rowCount === 1) setFlash(req, 'success', 'Passenger marked as boarded.');
+      else setFlash(req, 'error', 'Only checked-in passengers who have not boarded can be boarded.');
+    } catch (err) {
+      setFlash(req, 'error', err.message);
+    }
+    res.redirect(back);
   })
 );
 

@@ -12,7 +12,7 @@
   <% } %>
   <% flights.forEach(f => { %>
     <tr>
-      <td><%= f.flight_number %></td>
+      <td><a href="/staff/flights/<%= f.flight_id %>"><%= f.flight_number %></a></td>
       <td><%= fmt(f.scheduled_departure) %></td>
       <td><%= f.destination %></td>
       <td><%= f.gate || '-' %></td>

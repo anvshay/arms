@@ -53,7 +53,7 @@ All SQL below is copied from the route files in `src/routes/`.
 ## Booking detail (`/staff/bookings/:id`)
 
 **Purpose:** show one booking with its tickets and payments so staff can answer customer questions and work on individual tickets.
-**Actions:** view only on this page (check-in, boarding and baggage actions are added by later screens).
+**Actions:** view the booking; check in or board each ticket (same actions as the flight passenger list).
 **Navigation:** from the booking list or a search; "Back to bookings" returns to the list.
 
 | # | SQL | Purpose |
@@ -63,3 +63,20 @@ All SQL below is copied from the route files in `src/routes/`.
 | Q9 | `SELECT payment_id, amount, currency_code, payment_method, transaction_reference, payment_status, installment_number, payment_date FROM payment WHERE booking_id = $1 ORDER BY payment_date, payment_id` | Payments including instalments and failed attempts (BR12). |
 
 **CRUD:** Read.
+
+---
+
+## Flight passenger list and check-in (`/staff/flights/:id`)
+
+**Purpose:** gate and check-in view of one flight: who is booked, seat, check-in and boarding state. Staff check passengers in, assign seats and mark them boarded (BR16: only staff can check in; only active tickets).
+**Actions:** enter a seat (row number and letter A-F) and press "Check in"; press "Mark boarded" for checked-in passengers. The same buttons appear on the booking detail page.
+**Navigation:** click a flight number on the staff dashboard. Booking references link to the booking detail; "Back to dashboard" returns.
+
+| # | SQL | Purpose |
+|---|-----|---------|
+| Q10 | `SELECT f.flight_id, f.flight_number, f.status, f.gate, f.terminal, f.scheduled_departure, f.scheduled_arrival, ao.iata_code AS origin, ad.iata_code AS destination, lf.tickets_sold, lf.capacity FROM flight f JOIN airport ao ON ao.airport_id = f.origin_airport_id JOIN airport ad ON ad.airport_id = f.destination_airport_id JOIN v_flight_load_factor lf ON lf.flight_id = f.flight_id WHERE f.flight_id = $1` | Flight header with route and seats sold. |
+| Q11 | `SELECT t.ticket_id, t.seat_number, t.ticket_status, t.check_in_status, t.boarding_status, p.first_name \|\| ' ' \|\| p.last_name AS passenger, fc.name AS fare_class, b.booking_id, b.booking_reference FROM ticket t JOIN passenger p ON p.passenger_id = t.passenger_id JOIN fare_class fc ON fc.fare_class_id = t.fare_class_id JOIN booking b ON b.booking_id = t.booking_id WHERE t.flight_id = $1 AND t.ticket_status IN ('active', 'used') ORDER BY t.seat_number NULLS LAST, p.last_name, p.first_name` | Passenger list for the flight. |
+| Q12 | `CALL sp_check_in($1, $2, $3)` | Stored procedure: sets `check_in_status = 'checked_in'`, `checked_in_by` and the seat. The trigger `trg_ticket_update` (fn_ticket_update) rejects non-active tickets, bookings that are not fully paid, flights that are closed, and a missing seat. The `UNIQUE (flight_id, seat_number)` constraint stops two passengers sharing a seat (BR9); the procedure turns that into a readable message. |
+| Q13 | `UPDATE ticket SET boarding_status = 'boarded' WHERE ticket_id = $1 AND ticket_status = 'active' AND check_in_status = 'checked_in' AND boarding_status = 'not_boarded'` | Mark boarded. The same trigger refuses boarding unless the passenger is checked in. |
+
+**CRUD:** Read (Q10, Q11), Update (Q12, Q13).
