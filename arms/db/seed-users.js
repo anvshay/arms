@@ -10,7 +10,7 @@ const dotenv = require('dotenv');
 dotenv.config({ path: path.resolve(__dirname, '../server/.env') });
 
 const pool = new pg.Pool({
-  connectionString: process.env.DATABASE_URL || 'postgres://postgres:postgres@localhost:5432/arms',
+  connectionString: process.env.DATABASE_URL || 'postgres://postgres:@localhost:5432/arms',
 });
 
 const DEMO_PASSWORD = 'Password123!';
