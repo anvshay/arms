@@ -232,6 +232,94 @@ async function run() {
     assert.equal(none.status, 404);
   });
 
+  await check('flight and aircraft-type edit guards', 'Edit screens (S18/S19)', async () => {
+    const admin = await login('nabiha');
+    const fl = async (cond) =>
+      (await pool.query(
+        `SELECT f.* FROM flight f WHERE ${cond} ORDER BY f.flight_id LIMIT 1`
+      )).rows[0];
+    const body = (f, over = {}) => ({
+      flightNumber: f.flight_number,
+      originAirportId: f.origin_airport_id,
+      destinationAirportId: f.destination_airport_id,
+      aircraftId: f.aircraft_id,
+      scheduledDeparture: new Date(f.scheduled_departure).toISOString(),
+      scheduledArrival: new Date(f.scheduled_arrival).toISOString(),
+      gate: f.gate,
+      terminal: f.terminal,
+      overbookingPercent: Number(f.overbooking_percent),
+      baseFare: Number(f.base_fare),
+      ...over,
+    });
+
+    // a flight that is no longer open cannot be edited
+    const done = await fl("f.status IN ('arrived','cancelled','departed')");
+    if (done) {
+      const r = await req(`/admin/flights/${done.flight_id}`, { method: 'PUT', token: admin, body: body(done, { gate: 'Z9' }) });
+      assert.equal(r.status, 409, JSON.stringify(r.data));
+    }
+
+    // tickets sold: route and aircraft locked, gate still editable
+    const sold = await fl(
+      `f.status IN ('scheduled','delayed') AND EXISTS (SELECT 1 FROM ticket t WHERE t.flight_id = f.flight_id)`
+    );
+    assert.ok(sold, 'Seed has no open flight with tickets');
+    const other = await pool.query(
+      'SELECT aircraft_id FROM aircraft WHERE aircraft_id <> $1 AND status = $2 LIMIT 1',
+      [sold.aircraft_id, 'active']
+    );
+    const locked = await req(`/admin/flights/${sold.flight_id}`, {
+      method: 'PUT', token: admin, body: body(sold, { aircraftId: other.rows[0].aircraft_id }),
+    });
+    assert.equal(locked.status, 409, JSON.stringify(locked.data));
+    const gate = await req(`/admin/flights/${sold.flight_id}`, { method: 'PUT', token: admin, body: body(sold, { gate: 'G7' }) });
+    assert.equal(gate.status, 200, JSON.stringify(gate.data));
+    const check1 = await pool.query('SELECT gate, aircraft_id FROM flight WHERE flight_id = $1', [sold.flight_id]);
+    assert.equal(check1.rows[0].gate, 'G7');
+    assert.equal(check1.rows[0].aircraft_id, sold.aircraft_id);
+
+    // aircraft type: layout change blocked while upcoming flights have active tickets, other fields allowed
+    const used = await pool.query(
+      `SELECT DISTINCT ty.* FROM aircraft_type ty
+         JOIN aircraft a ON a.type_id = ty.type_id
+         JOIN flight f ON f.aircraft_id = a.aircraft_id AND f.status IN ('scheduled','delayed','boarding')
+         JOIN ticket t ON t.flight_id = f.flight_id AND t.ticket_status = 'active'
+        LIMIT 1`
+    );
+    assert.ok(used.rowCount > 0, 'Seed has no aircraft type with upcoming tickets');
+    const ty = used.rows[0];
+    const tb = (over = {}) => ({
+      manufacturer: ty.manufacturer, model: ty.model, economySeats: ty.economy_seats,
+      businessSeats: ty.business_seats, firstSeats: ty.first_seats,
+      maxRangeKm: ty.max_range_km, minCrewRequired: ty.min_crew_required, ...over,
+    });
+    const blocked = await req(`/admin/aircraft-types/${ty.type_id}`, {
+      method: 'PUT', token: admin, body: tb({ economySeats: ty.economy_seats + 6 }),
+    });
+    assert.equal(blocked.status, 409, JSON.stringify(blocked.data));
+    const okRange = await req(`/admin/aircraft-types/${ty.type_id}`, {
+      method: 'PUT', token: admin, body: tb({ maxRangeKm: ty.max_range_km + 100 }),
+    });
+    assert.equal(okRange.status, 200, JSON.stringify(okRange.data));
+
+    // a fresh type has no tickets, so its layout is free to change
+    const created = await req('/admin/aircraft-types', {
+      method: 'POST', token: admin,
+      body: { manufacturer: 'Test', model: 'EditMe', economySeats: 30, businessSeats: 6, firstSeats: 0, maxRangeKm: 1000, minCrewRequired: 2 },
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.data));
+    const newId = created.data.aircraftType?.type_id ?? created.data.type_id;
+    const edit = await req(`/admin/aircraft-types/${newId}`, {
+      method: 'PUT', token: admin,
+      body: { manufacturer: 'Test', model: 'EditMe', economySeats: 36, businessSeats: 6, firstSeats: 0, maxRangeKm: 1000, minCrewRequired: 2 },
+    });
+    assert.equal(edit.status, 200, JSON.stringify(edit.data));
+    const total = await pool.query('SELECT total_seats FROM aircraft_type WHERE type_id = $1', [newId]);
+    assert.equal(total.rows[0].total_seats, 42);
+    const missing = await req('/admin/aircraft-types/999999', { method: 'PUT', token: admin, body: tb() });
+    assert.equal(missing.status, 404);
+  });
+
   // --- add new checks above this line ---
 
   console.log(`\nAll ${results.length} fix checks PASSED!`);

@@ -113,6 +113,35 @@ router.put('/aircraft-types/:id', async (req, res) => {
   const id = Number(req.params.id);
   const { manufacturer, model, economySeats, businessSeats, firstSeats, maxRangeKm, minCrewRequired } = req.body;
   try {
+    // Seat numbers depend on the layout (rows are laid out cabin by cabin), so the layout cannot
+    // change while upcoming flights of this type have tickets.
+    const current = await q(
+      'SELECT economy_seats, business_seats, first_seats FROM aircraft_type WHERE type_id = $1',
+      [id]
+    );
+    if (current.rowCount === 0) return res.status(404).json({ error: 'Aircraft type not found' });
+    const cur = current.rows[0];
+    const layoutChanged =
+      Number(economySeats) !== cur.economy_seats ||
+      Number(businessSeats || 0) !== cur.business_seats ||
+      Number(firstSeats || 0) !== cur.first_seats;
+    if (layoutChanged) {
+      const inUse = await q(
+        `SELECT COUNT(*)::int AS n
+           FROM ticket t
+           JOIN flight f   ON f.flight_id = t.flight_id
+           JOIN aircraft a ON a.aircraft_id = f.aircraft_id
+          WHERE a.type_id = $1
+            AND t.ticket_status = 'active'
+            AND f.status IN ('scheduled', 'delayed', 'boarding')`,
+        [id]
+      );
+      if (inUse.rows[0].n > 0) {
+        return res.status(409).json({
+          error: `The seat layout cannot change: ${inUse.rows[0].n} active ticket(s) exist on upcoming flights of this aircraft type`,
+        });
+      }
+    }
     const result = await q(
       `UPDATE aircraft_type
           SET manufacturer = $1, model = $2, economy_seats = $3, business_seats = $4,
@@ -279,6 +308,33 @@ router.put('/flights/:id', async (req, res) => {
     baseFare,
   } = req.body;
   try {
+    // Only flights that have not started can be edited, and once tickets are sold the route and
+    // aircraft are fixed (times, gate, terminal, fare and overbooking can still change).
+    // Note: crew already assigned are not re-checked against the new times.
+    const current = await q(
+      `SELECT f.status, f.origin_airport_id, f.destination_airport_id, f.aircraft_id,
+              (SELECT COUNT(*)::int FROM ticket t
+                WHERE t.flight_id = f.flight_id AND t.ticket_status IN ('active', 'used')) AS tickets
+         FROM flight f
+        WHERE f.flight_id = $1`,
+      [id]
+    );
+    if (current.rowCount === 0) return res.status(404).json({ error: 'Flight not found' });
+    const cur = current.rows[0];
+    if (!['scheduled', 'delayed'].includes(cur.status)) {
+      return res.status(409).json({ error: `A ${cur.status} flight can no longer be edited` });
+    }
+    if (cur.tickets > 0) {
+      const routeOrAircraftChanged =
+        (originAirportId && Number(originAirportId) !== cur.origin_airport_id) ||
+        (destinationAirportId && Number(destinationAirportId) !== cur.destination_airport_id) ||
+        (aircraftId && Number(aircraftId) !== cur.aircraft_id);
+      if (routeOrAircraftChanged) {
+        return res.status(409).json({
+          error: `${cur.tickets} ticket(s) are already sold, so the route and aircraft can no longer be changed`,
+        });
+      }
+    }
     const result = await q(
       `UPDATE flight
           SET flight_number          = COALESCE($1, flight_number),
