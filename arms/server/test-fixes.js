@@ -320,6 +320,58 @@ async function run() {
     assert.equal(missing.status, 404);
   });
 
+  await check('maintenance, fare class and refund policy edits', 'Edit screens (S21/S22)', async () => {
+    const admin = await login('nabiha');
+    const ac = await pool.query("SELECT aircraft_id FROM aircraft WHERE status = 'active' ORDER BY aircraft_id DESC LIMIT 1");
+    const created = await req('/admin/maintenance', {
+      method: 'POST', token: admin,
+      body: { aircraftId: ac.rows[0].aircraft_id, maintenanceType: 'routine', startDate: '2031-01-10', endDate: '2031-01-12', description: 'first', performedBy: 'Hangar', cost: 1000 },
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.data));
+    const mid = created.data.record.maintenance_id;
+    const m = await req(`/admin/maintenance/${mid}`, {
+      method: 'PUT', token: admin,
+      body: { aircraftId: ac.rows[0].aircraft_id, maintenanceType: 'repair', startDate: '2031-01-10', endDate: '2031-01-15', description: 'second', performedBy: 'Hangar', cost: 2500 },
+    });
+    assert.equal(m.status, 200, JSON.stringify(m.data));
+    const row = (await pool.query('SELECT maintenance_type, cost FROM maintenance_record WHERE maintenance_id = $1', [mid])).rows[0];
+    assert.equal(row.maintenance_type, 'repair');
+    assert.equal(Number(row.cost), 2500);
+    const list = await req('/admin/maintenance', { token: admin });
+    assert.ok(list.data.records.every((r) => r.aircraft_id !== undefined), 'List rows must carry aircraft_id for the edit form');
+
+    // fare class: edit fields, but no rename into another cabin once tickets use it
+    const fcs = await req('/admin/fare-classes', { token: admin });
+    const eco = fcs.data.fareClasses.find((f) => f.name === 'Economy Flex');
+    const fcBody = (f, over = {}) => ({
+      name: f.name, baggageAllowanceKg: Number(f.baggage_allowance_kg),
+      basePriceMultiplier: Number(f.base_price_multiplier), isRefundable: f.is_refundable,
+      changeFee: Number(f.change_fee), ...over,
+    });
+    const upd = await req(`/admin/fare-classes/${eco.fare_class_id}`, {
+      method: 'PUT', token: admin, body: fcBody(eco, { changeFee: Number(eco.change_fee) + 100 }),
+    });
+    assert.equal(upd.status, 200, JSON.stringify(upd.data));
+    const hasTickets = await pool.query('SELECT 1 FROM ticket WHERE fare_class_id = $1 LIMIT 1', [eco.fare_class_id]);
+    if (hasTickets.rowCount > 0) {
+      const rename = await req(`/admin/fare-classes/${eco.fare_class_id}`, {
+        method: 'PUT', token: admin, body: fcBody(eco, { name: 'Business Flex' }),
+      });
+      assert.equal(rename.status, 409, JSON.stringify(rename.data));
+    }
+
+    // refund policy tier
+    const pols = await req('/admin/refund-policies', { token: admin });
+    const p = pols.data.policies[0];
+    const pu = await req(`/admin/refund-policies/${p.policy_id}`, {
+      method: 'PUT', token: admin,
+      body: { fareClassId: p.fare_class_id, minHoursBeforeDeparture: Number(p.min_hours_before_departure), refundPercentage: 55, flatFee: Number(p.flat_fee) },
+    });
+    assert.equal(pu.status, 200, JSON.stringify(pu.data));
+    const pr = (await pool.query('SELECT refund_percentage FROM refund_policy WHERE policy_id = $1', [p.policy_id])).rows[0];
+    assert.equal(Number(pr.refund_percentage), 55);
+  });
+
   // --- add new checks above this line ---
 
   console.log(`\nAll ${results.length} fix checks PASSED!`);

@@ -551,6 +551,18 @@ router.put('/fare-classes/:id', async (req, res) => {
   const id = Number(req.params.id);
   const { name, baggageAllowanceKg, basePriceMultiplier, isRefundable, changeFee } = req.body;
   try {
+    // The cabin of a fare class comes from its name (First*/Business*/else Economy), so a rename
+    // that moves it to another cabin would strand seats already assigned to its tickets.
+    const moved = await q(
+      `SELECT 1 FROM fare_class fc
+        WHERE fc.fare_class_id = $1
+          AND fn_fare_cabin(fc.name) <> fn_fare_cabin($2)
+          AND EXISTS (SELECT 1 FROM ticket t WHERE t.fare_class_id = fc.fare_class_id)`,
+      [id, name?.trim() || '']
+    );
+    if (moved.rowCount > 0) {
+      return res.status(409).json({ error: 'This fare class already has tickets, so it cannot be renamed into another cabin' });
+    }
     const result = await q(
       `UPDATE fare_class
           SET name = $1, baggage_allowance_kg = $2, base_price_multiplier = $3,
