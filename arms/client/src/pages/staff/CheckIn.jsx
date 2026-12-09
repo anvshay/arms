@@ -15,6 +15,7 @@ export default function CheckIn() {
   const [seatInfo, setSeatInfo] = useState(null);
   const [selectedSeat, setSelectedSeat] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [ticketInfo, setTicketInfo] = useState(null);
 
   const loadSeats = async (fId) => {
     if (!fId) return;
@@ -33,6 +34,25 @@ export default function CheckIn() {
   useEffect(() => {
     if (flightId) loadSeats(flightId);
   }, [flightId]);
+
+  // Look the ticket up so the seat map opens on its flight and only offers seats in the cabin of its fare class
+  useEffect(() => {
+    const id = Number(ticketId);
+    if (!Number.isInteger(id) || id <= 0) {
+      setTicketInfo(null);
+      return undefined;
+    }
+    const timer = setTimeout(async () => {
+      try {
+        const data = await api.get(`/staff/tickets/${id}/seat-context`);
+        setTicketInfo(data.ticket);
+        setFlightId(String(data.ticket.flight_id));
+      } catch {
+        setTicketInfo(null);
+      }
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [ticketId]);
 
   const handleCheckIn = async (e) => {
     e.preventDefault();
@@ -92,7 +112,9 @@ export default function CheckIn() {
           <select
             value={flightId}
             onChange={(e) => setFlightId(e.target.value)}
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            disabled={Boolean(ticketInfo)}
+            title={ticketInfo ? 'The flight follows the ticket' : undefined}
+            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100"
           >
             <option value="">Select a flight...</option>
             {flights.map((f) => (
@@ -135,12 +157,21 @@ export default function CheckIn() {
         </div>
       </form>
 
+      {ticketInfo && (
+        <div className="bg-indigo-50 border border-indigo-200 rounded-xl px-4 py-3 text-sm text-indigo-900">
+          Ticket #{ticketInfo.ticket_id}: <strong>{ticketInfo.passenger_name}</strong> · flight {ticketInfo.flight_number} ·{' '}
+          {ticketInfo.fare_class_name} → <strong>{ticketInfo.cabin}</strong> cabin
+          {ticketInfo.seat_number && <> · currently in seat {ticketInfo.seat_number}</>}
+        </div>
+      )}
+
       {seatInfo && (
         <SeatMap
           aircraft={seatInfo.aircraft}
           takenSeats={seatInfo.takenSeats}
           selectedSeat={selectedSeat}
           onSelect={(s) => setSelectedSeat(s)}
+          allowedCabin={ticketInfo?.cabin ?? null}
         />
       )}
     </div>

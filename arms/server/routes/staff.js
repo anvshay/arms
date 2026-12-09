@@ -86,6 +86,29 @@ router.post('/board', async (req, res) => {
   }
 });
 
+// S11: Ticket context for the seat map: which flight, and which cabin the fare class may sit in
+router.get('/tickets/:id/seat-context', async (req, res) => {
+  const ticketId = Number(req.params.id);
+  try {
+    const result = await q(
+      `SELECT t.ticket_id, t.flight_id, t.seat_number, t.ticket_status, t.check_in_status,
+              p.first_name || ' ' || p.last_name AS passenger_name,
+              fc.name AS fare_class_name, fn_fare_cabin(fc.name) AS cabin,
+              f.flight_number
+         FROM ticket t
+         JOIN passenger p   ON p.passenger_id = t.passenger_id
+         JOIN fare_class fc ON fc.fare_class_id = t.fare_class_id
+         JOIN flight f      ON f.flight_id = t.flight_id
+        WHERE t.ticket_id = $1`,
+      [ticketId]
+    );
+    if (result.rowCount === 0) return res.status(404).json({ error: 'Ticket not found' });
+    return res.json({ ticket: result.rows[0] });
+  } catch (err) {
+    return handleRouteError(res, err);
+  }
+});
+
 // S12: Get baggage for a ticket
 router.get('/baggage/:ticketId', async (req, res) => {
   const ticketId = Number(req.params.ticketId);

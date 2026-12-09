@@ -146,6 +146,52 @@ async function run() {
     assert.equal(r.data.ticket.seat_number, seat.seat);
   });
 
+  await check('Seat map code (browser) and fn_seat_cabin (database) agree on every seat', 'Seat map', async () => {
+    const { buildCabins, seatCabin } = await import('../client/src/utils/seatLayout.js');
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      // odd layouts on top of the seeded types: partial rows in every cabin
+      await client.query(
+        `INSERT INTO aircraft_type (manufacturer, model, economy_seats, business_seats, first_seats, max_range_km, min_crew_required)
+         VALUES ('Test', 'Odd-1', 70, 8, 0, 1000, 2), ('Test', 'Odd-2', 100, 10, 7, 1000, 2), ('Test', 'Odd-3', 1, 1, 1, 1000, 1)`
+      );
+      const types = (await client.query('SELECT * FROM aircraft_type ORDER BY type_id')).rows;
+      assert.ok(types.length >= 6);
+      let compared = 0;
+      for (const ty of types) {
+        const cabins = buildCabins(ty);
+        const dbSeats = await client.query(
+          `SELECT r::text || l AS seat, fn_seat_cabin($1, r::text || l) AS cabin
+             FROM generate_series(0, 60) r, unnest(ARRAY['A','B','C','D','E','F']) l`,
+          [ty.type_id]
+        );
+        for (const s of dbSeats.rows) {
+          assert.equal(seatCabin(cabins, s.seat), s.cabin, `${ty.model} seat ${s.seat}`);
+          compared += 1;
+        }
+        const existing = dbSeats.rows.filter((s) => s.cabin).length;
+        assert.equal(existing, ty.total_seats, `${ty.model}: seats drawn must equal total_seats`);
+      }
+      assert.ok(compared > 1000);
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+  });
+
+  await check('Ticket seat context returns the flight and the cabin of the fare class', 'Seat map', async () => {
+    const tk = await pickCheckInTicket('economy');
+    const r = await req(`/staff/tickets/${tk.ticket_id}/seat-context`, { token: staffToken });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal(r.data.ticket.cabin, 'economy');
+    assert.equal(r.data.ticket.flight_id, tk.flight_id);
+    const missing = await req('/staff/tickets/99999999/seat-context', { token: staffToken });
+    assert.equal(missing.status, 404);
+    const anon = await req(`/staff/tickets/${tk.ticket_id}/seat-context`);
+    assert.equal(anon.status, 401);
+  });
+
   // --- add new checks above this line ---
 
   console.log(`\nAll ${results.length} fix checks PASSED!`);
