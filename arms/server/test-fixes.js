@@ -192,6 +192,46 @@ async function run() {
     assert.equal(anon.status, 401);
   });
 
+  await check('Booking lookup by passport returns every booking of that passenger', 'S10', async () => {
+    const many = await pool.query(
+      `SELECT p.passport_number, COUNT(DISTINCT t.booking_id)::int AS n
+         FROM passenger p JOIN ticket t ON t.passenger_id = p.passenger_id
+        GROUP BY p.passport_number HAVING COUNT(DISTINCT t.booking_id) >= 2
+        ORDER BY n DESC LIMIT 1`
+    );
+    assert.ok(many.rowCount > 0, 'Seed has no passenger with two bookings');
+    const { passport_number: passport, n } = many.rows[0];
+
+    const all = await req(`/staff/booking/${passport}`, { token: staffToken });
+    assert.equal(all.status, 200, JSON.stringify(all.data));
+    assert.equal(all.data.matches.length, n);
+    assert.equal(all.data.booking.booking_id, all.data.matches[0].booking_id, 'Default is the most recent booking');
+
+    const other = all.data.matches[1];
+    const picked = await req(`/staff/booking/${passport}?bookingId=${other.booking_id}`, { token: staffToken });
+    assert.equal(picked.status, 200);
+    assert.equal(picked.data.booking.booking_id, other.booking_id);
+    assert.ok(picked.data.tickets.length > 0);
+    assert.ok(picked.data.tickets.every((t) => t.booking_id === other.booking_id), 'Tickets must belong to the picked booking');
+
+    // a booking id that is not one of the matches must not leak another booking
+    const foreign = await pool.query(
+      'SELECT booking_id FROM booking WHERE booking_id <> ALL($1::int[]) LIMIT 1',
+      [all.data.matches.map((m) => m.booking_id)]
+    );
+    const leak = await req(`/staff/booking/${passport}?bookingId=${foreign.rows[0].booking_id}`, { token: staffToken });
+    assert.equal(leak.data.booking.booking_id, all.data.matches[0].booking_id);
+
+    // searching by booking reference still finds exactly that booking
+    const byRef = await req(`/staff/booking/${other.booking_reference.toLowerCase()}`, { token: staffToken });
+    assert.equal(byRef.status, 200);
+    assert.equal(byRef.data.matches.length, 1);
+    assert.equal(byRef.data.booking.booking_id, other.booking_id);
+
+    const none = await req('/staff/booking/NOSUCHREF', { token: staffToken });
+    assert.equal(none.status, 404);
+  });
+
   // --- add new checks above this line ---
 
   console.log(`\nAll ${results.length} fix checks PASSED!`);

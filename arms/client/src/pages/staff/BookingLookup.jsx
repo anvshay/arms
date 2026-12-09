@@ -13,13 +13,13 @@ export default function BookingLookup() {
   const toast = useToast();
   const navigate = useNavigate();
 
-  const search = async (e) => {
-    e?.preventDefault();
-    if (!query.trim()) return;
+  // Loads the bookings matching `ref` (booking reference or passport); `bookingId` picks one of several.
+  const load = async (ref, bookingId) => {
     setLoading(true);
     try {
-      const data = await api.get(`/staff/booking/${encodeURIComponent(query.trim())}`);
-      setResult(data);
+      const suffix = bookingId ? `?bookingId=${bookingId}` : '';
+      const data = await api.get(`/staff/booking/${encodeURIComponent(ref)}${suffix}`);
+      setResult({ ...data, ref });
     } catch (err) {
       setResult(null);
       toast.error(err.message);
@@ -28,11 +28,16 @@ export default function BookingLookup() {
     }
   };
 
+  const search = (e) => {
+    e?.preventDefault();
+    if (query.trim()) load(query.trim());
+  };
+
   const handleBoard = async (ticketId) => {
     try {
       await api.post('/staff/board', { ticketId });
       toast.success(`Ticket #${ticketId} marked as boarded`);
-      await search();
+      await load(result.ref, result.booking.booking_id);
     } catch (err) {
       toast.error(err.message);
     }
@@ -61,6 +66,31 @@ export default function BookingLookup() {
           <span>{loading ? 'Searching...' : 'Lookup'}</span>
         </button>
       </form>
+
+      {result && result.matches?.length > 1 && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl p-4">
+          <div className="text-sm font-semibold text-amber-900 mb-2">
+            {result.matches.length} bookings match “{result.ref}” — pick one
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {result.matches.map((m) => {
+              const active = m.booking_id === result.booking.booking_id;
+              return (
+                <button
+                  key={m.booking_id}
+                  type="button"
+                  onClick={() => load(result.ref, m.booking_id)}
+                  className={`px-3 py-1.5 rounded-lg border text-xs font-mono font-semibold cursor-pointer ${
+                    active ? 'bg-amber-600 border-amber-700 text-white' : 'bg-white border-amber-300 text-amber-900 hover:bg-amber-100'
+                  }`}
+                >
+                  {m.booking_reference} · {m.status}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {result && (
         <div className="space-y-4">

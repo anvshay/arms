@@ -7,8 +7,11 @@ const router = express.Router();
 router.use(verifyJWT, requireRole('staff', 'admin'));
 
 // S10: Lookup booking by booking reference or passenger passport number
+// A passport can match several bookings: `matches` lists them all and the optional ?bookingId=
+// picks which one is returned in detail (default: the most recent).
 router.get('/booking/:ref', async (req, res) => {
   const ref = req.params.ref.trim().toUpperCase();
+  const wantedId = Number(req.query.bookingId) || null;
   try {
     const bookingsRes = await q(
       `SELECT DISTINCT b.*
@@ -23,7 +26,8 @@ router.get('/booking/:ref', async (req, res) => {
     if (bookingsRes.rowCount === 0) {
       return res.status(404).json({ error: `No booking found matching "${ref}"` });
     }
-    const booking = bookingsRes.rows[0];
+    const matches = bookingsRes.rows;
+    const booking = matches.find((b) => b.booking_id === wantedId) || matches[0];
     const ticketsRes = await q(
       `SELECT t.*, p.first_name, p.last_name, p.passport_number, p.passport_expiry,
               fc.name AS fare_class_name, fc.baggage_allowance_kg,
@@ -52,7 +56,19 @@ router.get('/booking/:ref', async (req, res) => {
       baggage = bagRes.rows;
     }
 
-    return res.json({ booking, tickets: ticketsRes.rows, baggage });
+    return res.json({
+      booking,
+      tickets: ticketsRes.rows,
+      baggage,
+      matches: matches.map((b) => ({
+        booking_id: b.booking_id,
+        booking_reference: b.booking_reference,
+        status: b.status,
+        booking_date: b.booking_date,
+        total_amount: b.total_amount,
+        currency_code: b.currency_code,
+      })),
+    });
   } catch (err) {
     return handleRouteError(res, err);
   }
