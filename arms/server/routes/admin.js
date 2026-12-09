@@ -3,6 +3,7 @@ import bcrypt from 'bcrypt';
 import { pool, q } from '../db.js';
 import { verifyJWT, requireRole } from '../middleware/auth.js';
 import { handleRouteError } from '../middleware/errors.js';
+import { emailError, firstError, passwordError, usernameError } from '../middleware/validate.js';
 
 const router = express.Router();
 router.use(verifyJWT, requireRole('admin'));
@@ -677,9 +678,12 @@ router.post('/users', async (req, res) => {
   if (!['staff', 'crew', 'admin'].includes(role)) {
     return res.status(400).json({ error: 'Role must be staff, crew, or admin' });
   }
+  // No default password: the admin must choose one that meets the same rules as registration.
+  const invalid = firstError(usernameError(username), passwordError(password), emailError(email));
+  if (invalid) return res.status(400).json({ error: invalid });
   const client = await pool.connect();
   try {
-    const hash = await bcrypt.hash(password || 'Arms@2026', 10);
+    const hash = await bcrypt.hash(password, 10);
     await client.query('BEGIN');
     let r;
     if (role === 'staff') {

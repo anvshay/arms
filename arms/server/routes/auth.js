@@ -3,6 +3,7 @@ import bcrypt from 'bcrypt';
 import { pool, q } from '../db.js';
 import { signToken, verifyJWT } from '../middleware/auth.js';
 import { handleRouteError } from '../middleware/errors.js';
+import { emailError, firstError, passwordError, usernameError } from '../middleware/validate.js';
 
 const router = express.Router();
 
@@ -12,6 +13,8 @@ router.post('/register', async (req, res) => {
   if (!username || !password || !firstName || !lastName || !email) {
     return res.status(400).json({ error: 'All required fields must be provided' });
   }
+  const invalid = firstError(usernameError(username), passwordError(password), emailError(email));
+  if (invalid) return res.status(400).json({ error: invalid });
   const client = await pool.connect();
   try {
     const hash = await bcrypt.hash(password, 10);

@@ -372,6 +372,47 @@ async function run() {
     assert.equal(Number(pr.refund_percentage), 55);
   });
 
+  await check('input rules for passwords, usernames and emails', 'Input validation', async () => {
+    const reg = (over) => req('/auth/register', {
+      method: 'POST',
+      body: { username: 'rule_user', password: 'Valid1234', firstName: 'A', lastName: 'B', email: 'rule_user@example.com', ...over },
+    });
+    for (const [label, over] of [
+      ['short password', { password: 'abc123' }],
+      ['letters only', { password: 'abcdefghij' }],
+      ['digits only', { password: '1234567890' }],
+      ['over 72 bytes', { password: 'a1'.repeat(40) }],
+      ['bad username', { username: 'no spaces!' }],
+      ['bad email', { email: 'not-an-email' }],
+    ]) {
+      const r = await reg(over);
+      assert.equal(r.status, 400, `${label} should be rejected: ${JSON.stringify(r.data)}`);
+    }
+    const ok = await reg({});
+    assert.equal(ok.status, 201, JSON.stringify(ok.data));
+
+    // admin-created accounts: no silent default password
+    const admin = await login('nabiha');
+    const ap = await pool.query('SELECT airport_id FROM airport LIMIT 1');
+    const staff = (over) => req('/admin/users', {
+      method: 'POST', token: admin,
+      body: {
+        role: 'staff', username: 'rule_staff', password: 'Staff12345', firstName: 'S', lastName: 'T',
+        email: 'rule_staff@example.com', employeeNumber: 'EMP-RULE', position: 'Agent', airportId: ap.rows[0].airport_id, ...over,
+      },
+    });
+    const noPw = await staff({ password: undefined });
+    assert.equal(noPw.status, 400, JSON.stringify(noPw.data));
+    const weak = await staff({ password: 'short1' });
+    assert.equal(weak.status, 400, JSON.stringify(weak.data));
+    const good = await staff({});
+    assert.equal(good.status, 201, JSON.stringify(good.data));
+    const t = await req('/auth/login', { method: 'POST', body: { username: 'rule_staff', password: 'Staff12345' } });
+    assert.equal(t.status, 200, 'The created account logs in with the chosen password');
+    const old = await req('/auth/login', { method: 'POST', body: { username: 'rule_staff', password: 'Arms@2026' } });
+    assert.equal(old.status, 401, 'The old default password must not work');
+  });
+
   // --- add new checks above this line ---
 
   console.log(`\nAll ${results.length} fix checks PASSED!`);
