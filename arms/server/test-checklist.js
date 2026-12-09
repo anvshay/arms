@@ -31,6 +31,26 @@ async function login(username, password = 'Password123!') {
   return r.data.token;
 }
 
+// A free seat in the cabin of the ticket's fare class (seat rules: arms_additions.sql section 6).
+async function freeSeat(ticketId) {
+  const r = await pool.query(
+    `SELECT r::text || l AS seat
+       FROM ticket t
+       JOIN flight f      ON f.flight_id = t.flight_id
+       JOIN aircraft a    ON a.aircraft_id = f.aircraft_id
+       JOIN fare_class fc ON fc.fare_class_id = t.fare_class_id
+       CROSS JOIN generate_series(1, 60) r
+       CROSS JOIN unnest(ARRAY['A','B','C','D','E','F']) l
+      WHERE t.ticket_id = $1
+        AND fn_seat_cabin(a.type_id, r::text || l) = fn_fare_cabin(fc.name)
+        AND NOT EXISTS (SELECT 1 FROM ticket o WHERE o.flight_id = t.flight_id AND o.seat_number = r::text || l)
+      ORDER BY r, l LIMIT 1`,
+    [ticketId]
+  );
+  assert.ok(r.rowCount > 0, `No free seat in the right cabin for ticket ${ticketId}`);
+  return r.rows[0].seat;
+}
+
 async function run() {
   const results = [];
   const check = async (name, rule, fn) => {
@@ -205,7 +225,7 @@ async function run() {
     const r = await req('/staff/checkin', {
       method: 'POST',
       token: staffToken,
-      body: { ticketId: tRes.rows[0].ticket_id, seatNumber: '3A' },
+      body: { ticketId: tRes.rows[0].ticket_id, seatNumber: await freeSeat(tRes.rows[0].ticket_id) },
     });
     assert.equal(r.status, 400, `Unexpected status ${r.status}: ${JSON.stringify(r.data)}`);
     assert.match(r.data.error, /fully paid/i);
@@ -225,7 +245,7 @@ async function run() {
     const ci = await req('/staff/checkin', {
       method: 'POST',
       token: staffToken,
-      body: { ticketId, seatNumber: '4B' },
+      body: { ticketId, seatNumber: await freeSeat(ticketId) },
     });
     assert.equal(ci.status, 200);
     const bag = await req('/staff/baggage', {

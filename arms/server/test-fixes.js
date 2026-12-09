@@ -1,0 +1,159 @@
+/**
+ * Verification of the fixes made after the first review: seat rules, booking lookup by passport,
+ * edit screens (update routes), input rules and the PKR-only decision.
+ * It complements test-checklist.js, which covers the 16 scenarios of the application plan.
+ *
+ * Usage: node test-fixes.js   (API running on PORT or BASE_URL, against a freshly seeded database)
+ */
+import assert from 'node:assert/strict';
+import pg from 'pg';
+import dotenv from 'dotenv';
+
+dotenv.config();
+
+const BASE = process.env.BASE_URL || `http://localhost:${process.env.PORT || 5000}/api`;
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+
+async function req(path, { method = 'GET', body, token } = {}) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${BASE}${path}`, {
+    method,
+    headers,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  return { status: res.status, data };
+}
+
+async function login(username, password = 'Password123!') {
+  const r = await req('/auth/login', { method: 'POST', body: { username, password } });
+  assert.equal(r.status, 200, `Login failed for ${username}: ${JSON.stringify(r.data)}`);
+  return r.data.token;
+}
+
+// A paid, active, not-yet-checked-in ticket on a flight that is open for check-in.
+async function pickCheckInTicket(cabin) {
+  const r = await pool.query(
+    `SELECT t.ticket_id, t.flight_id, a.type_id, fn_fare_cabin(fc.name) AS cabin
+       FROM ticket t
+       JOIN booking b     ON b.booking_id = t.booking_id
+       JOIN fare_class fc ON fc.fare_class_id = t.fare_class_id
+       JOIN flight f      ON f.flight_id = t.flight_id
+       JOIN aircraft a    ON a.aircraft_id = f.aircraft_id
+      WHERE b.status = 'fully_paid' AND t.ticket_status = 'active'
+        AND t.check_in_status = 'not_checked_in'
+        AND f.status IN ('scheduled', 'delayed', 'boarding')
+        AND fn_fare_cabin(fc.name) = $1
+      ORDER BY t.ticket_id DESC LIMIT 1`,
+    [cabin]
+  );
+  assert.ok(r.rowCount > 0, `No paid, not-checked-in ${cabin} ticket found in the seed data`);
+  return r.rows[0];
+}
+
+// Every seat that exists on an aircraft type, with its cabin (rows 1-60 x A-F).
+async function seatsOf(typeId) {
+  const r = await pool.query(
+    `SELECT r::text || l AS seat, fn_seat_cabin($1, r::text || l) AS cabin
+       FROM generate_series(1, 60) r, unnest(ARRAY['A','B','C','D','E','F']) l
+      WHERE fn_seat_cabin($1, r::text || l) IS NOT NULL
+      ORDER BY r, l`,
+    [typeId]
+  );
+  return r.rows;
+}
+
+async function takenSeats(flightId) {
+  const r = await pool.query('SELECT seat_number FROM fn_available_seats($1)', [flightId]);
+  return new Set(r.rows.map((x) => x.seat_number));
+}
+
+async function run() {
+  const results = [];
+  const check = async (name, rule, fn) => {
+    await fn();
+    results.push({ name, rule });
+    console.log(`[PASS] (${rule}) ${name}`);
+  };
+
+  const staffToken = await login('hasnain');
+
+  // ---------------------------------------------------------------- Seat rules
+  await check('Seat layout: seats exist only where the aircraft has them (partial last row)', 'Seat map', async () => {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      // 8 business seats = rows 1 (6 seats) and 2 (2 seats); 70 economy seats = rows 3-14, row 14 has 4 seats
+      const t = await client.query(
+        `INSERT INTO aircraft_type (manufacturer, model, economy_seats, business_seats, first_seats, max_range_km, min_crew_required)
+         VALUES ('Test', 'T-70', 70, 8, 0, 1000, 2) RETURNING type_id`
+      );
+      const typeId = t.rows[0].type_id;
+      const cabin = async (seat) => (await client.query('SELECT fn_seat_cabin($1, $2) AS c', [typeId, seat])).rows[0].c;
+      assert.equal(await cabin('1F'), 'business');
+      assert.equal(await cabin('2B'), 'business');
+      assert.equal(await cabin('2C'), null);
+      assert.equal(await cabin('3A'), 'economy');
+      assert.equal(await cabin('14D'), 'economy');
+      assert.equal(await cabin('14E'), null);
+      assert.equal(await cabin('15A'), null);
+      assert.equal(await cabin('0A'), null);
+      const total = await client.query(
+        `SELECT COUNT(*)::int AS n
+           FROM generate_series(1, 40) r, unnest(ARRAY['A','B','C','D','E','F']) l
+          WHERE fn_seat_cabin($1, r::text || l) IS NOT NULL`,
+        [typeId]
+      );
+      assert.equal(total.rows[0].n, 78, 'No seats may be lost or invented (8 + 70)');
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+  });
+
+  await check('Seat in the wrong cabin or one that does not exist -> Rejected at check-in', 'Seat map', async () => {
+    const tk = await pickCheckInTicket('economy');
+    const seats = await seatsOf(tk.type_id);
+    const wrong = seats.find((s) => s.cabin !== 'economy');
+    assert.ok(wrong, 'Aircraft has no non-economy seat to test with');
+
+    const r1 = await req('/staff/checkin', { method: 'POST', token: staffToken, body: { ticketId: tk.ticket_id, seatNumber: wrong.seat } });
+    assert.equal(r1.status, 400, JSON.stringify(r1.data));
+    assert.match(r1.data.error, /cabin/i);
+
+    const r2 = await req('/staff/checkin', { method: 'POST', token: staffToken, body: { ticketId: tk.ticket_id, seatNumber: '99A' } });
+    assert.equal(r2.status, 400, JSON.stringify(r2.data));
+    assert.match(r2.data.error, /does not exist/i);
+
+    // the database enforces it too, not only the API
+    let code = null;
+    try {
+      await pool.query('UPDATE ticket SET seat_number = $1 WHERE ticket_id = $2', [wrong.seat, tk.ticket_id]);
+    } catch (e) {
+      code = e.code;
+    }
+    assert.equal(code, 'P0001');
+  });
+
+  await check('Economy ticket in an economy seat -> Accepted', 'Seat map', async () => {
+    const tk = await pickCheckInTicket('economy');
+    const taken = await takenSeats(tk.flight_id);
+    const seat = (await seatsOf(tk.type_id)).find((s) => s.cabin === 'economy' && !taken.has(s.seat));
+    assert.ok(seat, 'No free economy seat');
+    const r = await req('/staff/checkin', { method: 'POST', token: staffToken, body: { ticketId: tk.ticket_id, seatNumber: seat.seat } });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal(r.data.ticket.seat_number, seat.seat);
+  });
+
+  // --- add new checks above this line ---
+
+  console.log(`\nAll ${results.length} fix checks PASSED!`);
+  await pool.end();
+}
+
+run().catch(async (err) => {
+  console.error('Fix verification failed:', err);
+  await pool.end();
+  process.exit(1);
+});

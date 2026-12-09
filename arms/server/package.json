@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "start": "node index.js",
-    "dev": "node --watch index.js"
+    "dev": "node --watch index.js",
+    "test:checklist": "node test-checklist.js",
+    "test:fixes": "node test-fixes.js"
   },
   "dependencies": {
     "bcrypt": "^5.1.1",

@@ -173,3 +173,94 @@ LANGUAGE sql STABLE AS $$
        AND seat_number IS NOT NULL
      ORDER BY seat_number;
 $$;
+
+-- 6. Seat rules: layout, fare-class cabin and seat validation (BR9 / Section 5 seat map)
+--    Layout convention (identical to the seat map screen): 6 seats per row (A-C | aisle | D-F);
+--    First rows come first, then Business, then Economy. Each cabin gets CEIL(seats / 6) rows and
+--    the last row of a cabin only has the seats that are left, so aircraft types whose seat counts
+--    are not multiples of 6 lose no seats and show no phantom seats.
+
+-- Fare class -> cabin. Convention: names starting with "First" are First, names starting with
+-- "Business" are Business, everything else (Economy Saver, Economy Flex, ...) is Economy.
+CREATE OR REPLACE FUNCTION fn_fare_cabin(p_fare_class_name TEXT)
+RETURNS TEXT LANGUAGE sql IMMUTABLE AS $$
+    SELECT CASE
+        WHEN lower(btrim(p_fare_class_name)) LIKE 'first%'    THEN 'first'
+        WHEN lower(btrim(p_fare_class_name)) LIKE 'business%' THEN 'business'
+        ELSE 'economy'
+    END;
+$$;
+
+-- Cabin of a seat on an aircraft type, or NULL when the seat does not exist on that type.
+CREATE OR REPLACE FUNCTION fn_seat_cabin(p_type_id INT, p_seat TEXT)
+RETURNS TEXT LANGUAGE plpgsql STABLE AS $$
+DECLARE
+    ty         aircraft_type%ROWTYPE;
+    v_row      INT;
+    v_col      INT;
+    v_first_r  INT;
+    v_biz_r    INT;
+    v_econ_r   INT;
+BEGIN
+    IF p_seat IS NULL OR p_seat !~ '^[0-9]{1,2}[A-F]$' THEN RETURN NULL; END IF;
+    SELECT * INTO ty FROM aircraft_type WHERE type_id = p_type_id;
+    IF NOT FOUND THEN RETURN NULL; END IF;
+
+    v_row := substring(p_seat FROM '^[0-9]+')::INT;
+    v_col := ascii(right(p_seat, 1)) - ascii('A');          -- 0..5
+    IF v_row < 1 THEN RETURN NULL; END IF;
+
+    v_first_r := CEIL(ty.first_seats    / 6.0)::INT;
+    v_biz_r   := CEIL(ty.business_seats / 6.0)::INT;
+    v_econ_r  := CEIL(ty.economy_seats  / 6.0)::INT;
+
+    IF v_row <= v_first_r THEN
+        RETURN CASE WHEN (v_row - 1) * 6 + v_col < ty.first_seats THEN 'first' END;
+    ELSIF v_row <= v_first_r + v_biz_r THEN
+        RETURN CASE WHEN (v_row - v_first_r - 1) * 6 + v_col < ty.business_seats THEN 'business' END;
+    ELSIF v_row <= v_first_r + v_biz_r + v_econ_r THEN
+        RETURN CASE WHEN (v_row - v_first_r - v_biz_r - 1) * 6 + v_col < ty.economy_seats THEN 'economy' END;
+    END IF;
+    RETURN NULL;
+END $$;
+
+-- A seat must exist on the flight's aircraft and be in the cabin of the ticket's fare class.
+-- Checked only when the seat (or fare class) changes, so existing assignments are never re-judged.
+CREATE OR REPLACE FUNCTION fn_ticket_seat_check() RETURNS trigger AS $$
+DECLARE
+    v_type  INT;
+    v_cabin TEXT;
+    v_fc    TEXT;
+    v_want  TEXT;
+BEGIN
+    IF NEW.seat_number IS NULL OR NEW.ticket_status IN ('cancelled', 'refunded') THEN
+        RETURN NEW;
+    END IF;
+    IF TG_OP = 'UPDATE'
+       AND NEW.seat_number IS NOT DISTINCT FROM OLD.seat_number
+       AND NEW.fare_class_id = OLD.fare_class_id THEN
+        RETURN NEW;
+    END IF;
+
+    SELECT a.type_id INTO v_type
+      FROM flight f JOIN aircraft a ON a.aircraft_id = f.aircraft_id
+     WHERE f.flight_id = NEW.flight_id;
+
+    v_cabin := fn_seat_cabin(v_type, NEW.seat_number);
+    IF v_cabin IS NULL THEN
+        RAISE EXCEPTION 'Seat % does not exist on this aircraft', NEW.seat_number;
+    END IF;
+
+    SELECT name INTO v_fc FROM fare_class WHERE fare_class_id = NEW.fare_class_id;
+    v_want := fn_fare_cabin(v_fc);
+    IF v_cabin <> v_want THEN
+        RAISE EXCEPTION 'Seat % is in the % cabin, but a % ticket must sit in the % cabin',
+                        NEW.seat_number, v_cabin, v_fc, v_want;
+    END IF;
+    RETURN NEW;
+END $$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_ticket_seat_check ON ticket;
+CREATE TRIGGER trg_ticket_seat_check
+    BEFORE INSERT OR UPDATE OF seat_number, fare_class_id ON ticket
+    FOR EACH ROW EXECUTE FUNCTION fn_ticket_seat_check();

@@ -202,7 +202,8 @@ BEGIN
     CALL sp_make_payment(v_b1, 123300.00, 'credit_card', 'TXN-SEED-001', 'completed', NULL, v_pay1);
 
     CALL sp_check_in(v_t1, v_staff1, '2A');
-    CALL sp_check_in(v_t2, v_staff2, '1A');
+    -- A320: row 1 is First, rows 2-3 are Business, so a Business ticket sits in row 2 (seat rules, arms_additions.sql)
+    CALL sp_check_in(v_t2, v_staff2, '2A');
 
     UPDATE flight SET status = 'boarding' WHERE flight_id IN (v_f1_arrived, v_f2_arrived);
     CALL sp_board_passenger(v_t1, v_staff1);
