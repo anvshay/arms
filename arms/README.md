@@ -49,3 +49,19 @@ Full-stack PostgreSQL + Express + React (Vite + Tailwind) implementation of the 
 | Crew | `purser_zara` | Purser (`KHI`), active, valid licence |
 | Crew | `crew_expired` | Cabin Crew (`KHI`), **expired licence** (for BR18 test) |
 | Admin | `nabiha` | Full admin console, reports, fleet, scheduling, crew assignment, users |
+
+## Currency
+
+ARMS is single-currency (PKR). `booking.currency_code` is kept in the schema, but the API always sets it to `PKR`.
+
+## Tests
+
+With the API running against a freshly seeded database (schema, additions, seed):
+
+```powershell
+cd server
+npm run test:checklist   # the 16 scenarios of the application plan
+npm run test:fixes       # seat rules, passport lookup, edit screens, input rules
+```
+
+Re-create the database before each run: the tests change data.

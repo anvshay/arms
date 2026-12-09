@@ -48,9 +48,10 @@ router.post('/', async (req, res) => {
   try {
     await client.query('BEGIN');
 
+    // ARMS is PKR-only: every fare, fee and refund is in rupees, so the client cannot pick a currency.
     const bookingRes = await client.query(
       'CALL sp_create_booking($1, $2, $3, $4, NULL)',
-      [req.user.userId, contact.email.trim(), contact.phone || null, payment?.currency || 'PKR']
+      [req.user.userId, contact.email.trim(), contact.phone || null, 'PKR']
     );
     const bookingId = bookingRes.rows[0].p_booking_id;
 
