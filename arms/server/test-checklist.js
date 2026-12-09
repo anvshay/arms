@@ -307,22 +307,50 @@ async function run() {
     assert.equal(errCode, 'P0001');
   });
   // 16. Flight to arrived -> tickets used, revenue realised, miles posted (Interview)
-  await check('Flight to arrived -> tickets used, miles posted', 'Interview', async () => {
-    const f = await pool.query(
-      `SELECT f.flight_id FROM flight f
-        WHERE f.status IN ('departed','boarding')
-          AND EXISTS (SELECT 1 FROM ticket t WHERE t.flight_id = f.flight_id AND t.ticket_status = 'active')
-        LIMIT 1`
+  await check('Flight to arrived -> tickets used, revenue realised, miles posted', 'Interview', async () => {
+    // a checked-in ticket of a loyalty member on the boarding flight
+    const t = await pool.query(
+      `SELECT t.ticket_id, t.flight_id, la.loyalty_id, la.miles_balance
+         FROM ticket t
+         JOIN flight f ON f.flight_id = t.flight_id
+         JOIN loyalty_account la ON la.passenger_id = t.passenger_id
+        WHERE f.status = 'boarding' AND t.ticket_status = 'active' AND t.check_in_status = 'checked_in'
+        ORDER BY t.ticket_id LIMIT 1`
     );
-    assert.ok(f.rowCount > 0, 'No departed/boarding flight with active tickets in seed');
-    const fid = f.rows[0].flight_id;
-    const before = await pool.query('SELECT COUNT(*)::int AS c FROM loyalty_transaction');
-    const r = await req(`/staff/flights/${fid}/status`, { method: 'PUT', token: staffToken, body: { status: 'arrived' } });
-    assert.equal(r.status, 200, JSON.stringify(r.data));
-    const used = await pool.query("SELECT COUNT(*)::int AS c FROM ticket WHERE flight_id = $1 AND ticket_status = 'used'", [fid]);
-    assert.ok(used.rows[0].c >= 1, 'Expected tickets to become used');
-    const after = await pool.query('SELECT COUNT(*)::int AS c FROM loyalty_transaction');
-    assert.ok(after.rows[0].c >= before.rows[0].c, 'Loyalty ledger should not shrink');
+    assert.ok(t.rowCount > 0, 'Seed needs a checked-in loyalty member on a boarding flight');
+    const { ticket_id: tid, flight_id: fid, loyalty_id: lid } = t.rows[0];
+
+    const board = await req('/staff/board', { method: 'POST', token: staffToken, body: { ticketId: tid } });
+    assert.equal(board.status, 200, JSON.stringify(board.data));
+
+    const rev = (id) => pool.query('SELECT advance_revenue::float AS adv, realised_revenue::float AS real FROM v_revenue_summary WHERE flight_id = $1', [id]);
+    const bal = () => pool.query('SELECT miles_balance FROM loyalty_account WHERE loyalty_id = $1', [lid]);
+    const before = await rev(fid);
+    const balBefore = (await bal()).rows[0].miles_balance;
+    assert.ok(before.rows[0].adv > 0, 'Flight should hold advance revenue before arrival');
+    assert.equal(before.rows[0].real, 0);
+
+    for (const status of ['departed', 'arrived']) {
+      const r = await req(`/staff/flights/${fid}/status`, { method: 'PUT', token: staffToken, body: { status } });
+      assert.equal(r.status, 200, `${status}: ${JSON.stringify(r.data)}`);
+    }
+
+    const tk = (await pool.query('SELECT ticket_status, revenue_status, fare_amount::float AS fare FROM ticket WHERE ticket_id = $1', [tid])).rows[0];
+    assert.equal(tk.ticket_status, 'used');
+    assert.equal(tk.revenue_status, 'realised');
+
+    const after = (await rev(fid)).rows[0];
+    const realised = await pool.query(
+      "SELECT COALESCE(SUM(fare_amount),0)::float AS s FROM ticket WHERE flight_id = $1 AND revenue_status = 'realised'", [fid]
+    );
+    assert.equal(after.adv, 0, 'No advance revenue should remain once the flight has arrived');
+    assert.equal(after.real, realised.rows[0].s);
+    assert.ok(after.real >= tk.fare);
+
+    const miles = await pool.query('SELECT miles_change FROM loyalty_transaction WHERE ticket_id = $1 AND loyalty_id = $2', [tid, lid]);
+    assert.equal(miles.rowCount, 1, 'Exactly one miles transaction for the boarded ticket');
+    assert.equal(miles.rows[0].miles_change, Math.max(Math.round(tk.fare / 10), 1));
+    assert.equal((await bal()).rows[0].miles_balance, balBefore + miles.rows[0].miles_change);
   });
   console.log(`\nAll ${results.length} checklist assertions PASSED!`);
   await pool.end();
